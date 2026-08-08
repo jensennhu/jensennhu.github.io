@@ -1,0 +1,86 @@
+[
+  {
+    "objectID": "index.html",
+    "href": "index.html",
+    "title": "Jensen Hu",
+    "section": "",
+    "text": "0.1 Automating Reporting Methods",
+    "crumbs": [
+      "<span class='chapter-number'>1</span>  <span class='chapter-title'>About</span>"
+    ]
+  },
+  {
+    "objectID": "index.html#automating-reporting-methods",
+    "href": "index.html#automating-reporting-methods",
+    "title": "Jensen Hu",
+    "section": "",
+    "text": "Finance Tracking Automation\n      Plaid + Google Sheets + R\n    \n  \n  \n    \n    \n      COVID Email Reporting\n      Automated Pandemic Reports",
+    "crumbs": [
+      "<span class='chapter-number'>1</span>  <span class='chapter-title'>About</span>"
+    ]
+  },
+  {
+    "objectID": "index.html#ai-supported-projects",
+    "href": "index.html#ai-supported-projects",
+    "title": "Jensen Hu",
+    "section": "0.2 AI-Supported Projects",
+    "text": "0.2 AI-Supported Projects\n\n  \n    \n    \n      Spike Detection\n      Computer Vision - BI-LSTM",
+    "crumbs": [
+      "<span class='chapter-number'>1</span>  <span class='chapter-title'>About</span>"
+    ]
+  },
+  {
+    "objectID": "index.html#data-exploration-visualization",
+    "href": "index.html#data-exploration-visualization",
+    "title": "Jensen Hu",
+    "section": "0.3 Data Exploration & Visualization",
+    "text": "0.3 Data Exploration & Visualization\n\n  \n    \n    \n      NYC Social Vulnerability\n      Child Mental Health Need",
+    "crumbs": [
+      "<span class='chapter-number'>1</span>  <span class='chapter-title'>About</span>"
+    ]
+  },
+  {
+    "objectID": "chapters/finance-reporting.html",
+    "href": "chapters/finance-reporting.html",
+    "title": "2  Tracking Finances with Plaid, GoogleSheets, and R",
+    "section": "",
+    "text": "Aim: Improve awareness of expenses and flow of money.\nIntroduction: Knowing where your money goes is important. Did I spend beyond my budget on groceries this month? Am I spending more than 50% of my income on rent? Is lifestyle creep affecting my savings? When will I pay off my loans at my current savings rate? The only way to confidently answer these questions is by tracking your finances. Several years ago I used a free app called Mint that let you link your bank accounts and credit cards, etc. , it provided analytics, trends, and allowed me to refresh my balance and see all my transactions in one area. I loved using Mint, but alas, all good things come to an end and Mint shutdown. With that, I decided to build my own financial tracking tool.\nMethods:\nGoogle Sheets (Plaid bank feeds) → contains underlying google app script\n        │\n        ▼\n01a_data_prep_live.R        ← cleans balances, transactions, budget\n        │\n        ▼\n  .RDS intermediates\n        │\n        ├──▶ 02a_data_analytics.Rmd   → Main finance dashboard (HTML)\n        └──▶ 03a_md_accounts.Rmd      → Daily email snapshot (Markdown)\n\nGitHub Actions runs the full pipeline daily at 7 AM UTC,\ncommits outputs, and emails the account summary.\nCloudflare pages hosts html output produced from 02a_data_analytics.Rmd\n\n\n\nLayer\nTools\n\n\n\n\nData source\nPersonal bank account, transaction data\n\n\nData ingestion\nPlaid → Google Sheets (https://github.com/williamlmao/plaid-to-gsheets), googlesheets4, googledrive\n\n\nData processing\ndplyr, tidyr, lubridate, janitor\n\n\nVisualization\nggplot2, patchwork\n\n\nReporting\nrmarkdown, DT, formattable, fontawesome\n\n\nAutomation\nGitHub Actions (daily cron)\n\n\nHosting\nCloudflare Pages\n\n\n\nLessons Learned:\n\nThis was my first time working with a 3-legged auth api. The process of gathering and storing access_tokens for each of my accounts could probably be improved by integrating an auth page into my application frontend instead of manual one-off auth and copy-pasting access_tokens into my google app script.\nThe Google app script + google sheet as the backend works fine. A later improvement for better security and flow can be migrating this to a sql database.\nPlaid’s categorization of expenses isn’t perfect so mapping categories to correct labels requires continued iteration. The current case_when code structure to clean expense categories (shown below) is unwieldy and lacks as a robust long term solution. Listing these categories/rules into a separate googlesheet tab or local csv to serve as a look-up may be a more transparent and easily editable solution.\n\nmain_category = case_when(plaid_category_1 == \"Shops\" & plaid_category_2 == \"Supermarkets and Groceries\"  ~ \"Groceries\" ...)\nSample Pictures:\n\n\n\nnetworth_obfs\n\n\n\n\n\npaycheck_overlay\n\n\n\n\n\ntest\n\n\nCheck out the github project here\nDisclaimer: the opinions expressed and analyses performed are solely my own and do not necessarily reflect the official policy or position of my employer.",
+    "crumbs": [
+      "Automating Reporting Methods",
+      "<span class='chapter-number'>2</span>  <span class='chapter-title'>Tracking Finances with Plaid, GoogleSheets, and R</span>"
+    ]
+  },
+  {
+    "objectID": "chapters/covid19-email-report.html",
+    "href": "chapters/covid19-email-report.html",
+    "title": "3  Automated Email Reporting During the COVID-19 Pandemic (July 2020 - Present)",
+    "section": "",
+    "text": "Aim: Reduce anxiety, stress, and misinformation during the COVID-19 pandemic by providing consistent reporting in an easily digestible and accessible format. Take in feedback from end-users/consumers, identify areas of improvement.\nIntroduction In New York City’s first COVID-19 wave (starting April 2020), I was overwhelmed parsing through new information, news, and data being released about COVID-19. In April, New York Times released their public ongoing repository for COVID-19 data for researchers and officials. Dashboards and visualizations were built and released, but I didn’t find them personable. Instead of a standing resource of high-level information to visit, I was looking for reliable data points on the outbreak to be delivered to me, daily. This is where automated email reporting came into play!\nMethods There were three main R scripts to:\n\n\nLoad and transform COVID-19 data from NYTimes and JHU.\n\n\nCompile tables and plots into report layout using RMarkdown\n\n\nEmail compiled report to recipients using Blastula package\n\n\nThis email report was sent to ~20+ people interested in receiving daily updates on COVID-19. Recipients were able to provide ongoing feedback to improve the report’s interpretability and content. Edits were made to the main scripts in a staging folder separate from a production folder. I automated the report distribution using my computer’s windows task scheduler which triggered a .bat file and subsequently the “send_email.R” script. Sending an email from R required an email account/provider that allowed third-party access.\nLessons Learned Here are some of the major lessons learned from this project:\n\nDelays and issues in uploading information to data sources happen. Set flags within scripts to terminate code when necessary.\nIn order to successfully automate a script, consider a cloud-based solution. My local desktop computer’s window task scheduler depends on AC power and wifi/internet connection (the latter for pulling data from github and sending emails). If either of those pieces were missing, the report did not go out.\nBlastula and mailR packages are great options for email distribution via R. I ended up going with Blastula because it was able to render an rmarkdown file which was easier to customize.\n\nData Sources: https://github.com/nytimes/covid-19-data https://github.com/CSSEGISandData/COVID-19\nTools: blastula, dplyr, ggplot2\n \nAlso, visit the project on GitHub.\nDisclaimer: the opinions expressed and analyses performed are solely my own and do not necessarily reflect the official policy or position of my employer.",
+    "crumbs": [
+      "Automating Reporting Methods",
+      "<span class='chapter-number'>3</span>  <span class='chapter-title'>Automated Email Reporting During the COVID-19 Pandemic (July 2020 - Present)</span>"
+    ]
+  },
+  {
+    "objectID": "chapters/spike-detection.html",
+    "href": "chapters/spike-detection.html",
+    "title": "4  Spike Detection and Phase Classification",
+    "section": "",
+    "text": "Aim: (1) Learn about computer vision in volleyball. (2) Use AI to create an end-to-end platform to assist with training a computer vision model to detect spikes and classify phases. (3) Leveraging the trained model, use AI to create a mobile app to save users spike videos and record bio-mechanic metrics.\nIntroduction: Volleyball is one of my favorite activities. Over the past few years, I’ve gotten more invested into improving my technique and game play. Watching youtube videos on how to pass better, professional player highlights in slow-mo, participating in tournaments, attending clinics… the grind to get better is lifelong journey.\nOne skill I’ve gotten better at is hitting (spiking). Although it can be simplified to just “jumping and smacking the ball” there’s a breadth of nuance and serious biomechanics behind it. From the approach and intentional shift in momentum, to torque derived from the connection of the hip and shoulder separation, there is ton to analyze. I often record my own hits to pick at specific details. Constant pausing and unpausing to segment and decipher body positioning in relation to the ball, reviewing what I could do better next time. As someone looking for ways to improve, I thought computer vision and volleyball was a natural choice.\nDRAFT IN PROGRESS: Current Research: Fast ball tracking Court vision and boundary segmentation Skeletal data Person tracking Action-based categorization using LSTM\nInitial Pipeline: Harvest youtube videos -&gt; import into CVAT and annotate -&gt; export as COCO format -&gt; run python script to map skeletal data to annotated frames -&gt; run python script to stack data and train/test split -&gt; evaluate model\nDesired uses: Detecting people and the ball. Detecting hits (spikes). Classification of a spike sequence. Biomechanic metrics.\nLessons Learned:\n\nThink about project processes and use AI to create your own SAAS to improve project efficiency and scalability early on. This sounds like overkill, but making progress on a long term project can be tough and often requires regrouping, reorganizing, re-everything. Your process may be straightforward on day one, but each new script or project branch or third party tool can increase process complexity and stretch your attention and resources (especially if outside SAAS aren’t free). For example, when training the LSTM model, I initially uploaded a video to CVAT (platform for annotating videos), label the sequences, output and archive my annotations, import them into a python script to map those annotations to skeletal data based on their frame reference numbers, stack on existing data, run another python script to train/test split, evaluate the model. Doing this one or two times is fine, but knowing I might need to do this hundreds of times, became a growing concern. So I prompted claude to create an end-to-end platform that would integrate the capabilities of CVAT and my python scripts, designed specifically to import, collect, label, amass a dataset of videos, and track the training/evaluation of my models.\n\nDisclaimer: the opinions expressed and analyses performed are solely my own and do not necessarily reflect the official policy or position of my employer.\n\n\n\nspike_portfolio_1",
+    "crumbs": [
+      "AI-Supported Projects",
+      "<span class='chapter-number'>4</span>  <span class='chapter-title'>Spike Detection and Phase Classification</span>"
+    ]
+  },
+  {
+    "objectID": "chapters/nyc-social-vulnerability-mental-health.html",
+    "href": "chapters/nyc-social-vulnerability-mental-health.html",
+    "title": "5  Exploring NYC’s Social Vulnerability and Child Opportunity",
+    "section": "",
+    "text": "Alternative title: Assessment of NYC’s Child Mental Health Need using the CDC’s Social Vulnerability Index (SVI) and the Child Opportunity Index (COI) in the context of COVID19 and Racial Injustice\n\n\n\nmh_needs_svi_dash2\n\n\nAim: routing public health efforts and mental health resources to areas of high risk and need.\n\nWhy focus on the mental health needs of children?\n\nTraumatic events have long term impact on the social and economic fabric within our communities and influence the perception, development, and health outcomes of the youngest among us. The effects of COVID-19 and incidences of racial injustice are significant trauma in the lives of children today.\nCOVID-19 disproportionately uprooted (and continues to do so) lives of those in minority communities. From lives lost as a result of COVID-19 infection to financial instability due to economic shut down to major disruptions in learning and education, the coronavirus pandemic has revealed society’s racial inequity and our population’s most vulnerable and in greatest need of support.\nThe murder of George Floyd in Minneapolis, Ahmaud Arbery in Georgia, and Breonna Taylor in Louisville, although geographically separate, share the same vein of systemic racism as COVID-19 within our country. As Commissioner Barbot put “trauma within the trauma of the COVID-19 public health emergency.” Chronic grief, fear, and instability put children within our minority communities at great risk.\nAs the future of our communities, children - especially those with existing socioeconomic disadvantages - need mental health resources and support to navigate the long term effects of these traumatic events.\n\nWhy use the Social Vulnerability Index (SVI)?\n\nSVI data can be used to identify communities that will need continued support to recover following an emergency or natural disaster, and allocate emergency preparedness funding by community need. - CDC\n\nWhy use the Child Opportunity Index (COI)?\n\nNeighborhoods matter for children’s health and development… There is wide variation in child opportunity across metros but wider inequities occur within metros. Although metros are relatively small geographic areas, the opportunity gap for children is often as wide (or wider) within metros as it is across metros throughout the country. Within a given metro area, children who live only short distances apart often experience two completely different worlds of neighborhood opportunity. - diversitydatakids.org\n\n\nFind out more by exploring my dashboard (best opened on desktop) Also, visit the project on GitHub.\nDisclaimer: the opinions expressed and analyses performed are solely my own and do not necessarily reflect the official policy or position of my employer.",
+    "crumbs": [
+      "Data Exploration & Visualization",
+      "<span class='chapter-number'>5</span>  <span class='chapter-title'>Exploring NYC's Social Vulnerability and Child Opportunity</span>"
+    ]
+  }
+]
