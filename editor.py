@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-editor.py — Browser-based markdown editor for portfolio posts
+editor.py — Browser-based markdown editor for portfolio chapters
 
 Usage:
     python editor.py
@@ -8,7 +8,8 @@ Usage:
 Opens a live editor at http://localhost:5500 with:
   - Split-pane markdown editor + live preview
   - Drag & drop images (auto-saved to images/)
-  - Publish button (commits and pushes to GitHub)
+  - Publish button (writes a chapters/*.qmd file, registers it in
+    _quarto.yml and index.qmd, then commits and pushes to GitHub)
 """
 
 import os
@@ -17,14 +18,13 @@ import json
 import base64
 import subprocess
 import webbrowser
-from datetime import date
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from publish import (
-    REPO_ROOT, POSTS_DIR, IMAGES_DIR, SITE_URL,
-    slugify, get_toc_categories, update_toc,
+    REPO_ROOT, CHAPTERS_DIR, IMAGES_DIR, INDEX_FILE, QUARTO_CONFIG, SITE_URL,
+    slugify, get_categories, update_quarto_chapters, update_index,
 )
 
 PORT = 5500
@@ -273,10 +273,21 @@ HTML = r"""<!DOCTYPE html>
   <label for="title-input">Title</label>
   <input type="text" id="title-input" placeholder="Post title…" autocomplete="off" />
 
+  <label for="subtitle-input">Subtitle</label>
+  <input type="text" id="subtitle-input" placeholder="Card subtitle…" autocomplete="off" style="max-width:200px" />
+
   <label for="category-select">Category</label>
   <select id="category-select">
     <option value="">Loading…</option>
   </select>
+
+  <label for="cover-image-select">Cover</label>
+  <select id="cover-image-select">
+    <option value="">None</option>
+  </select>
+
+  <label for="date-input">Date</label>
+  <input type="date" id="date-input" />
 
   <div class="spacer"></div>
   <button class="publish-btn" id="publish-btn" onclick="publish()">Publish →</button>
@@ -399,6 +410,8 @@ async function uploadImage(file) {
     }).then(r => r.json());
     if (data.error) { setStatus(`Upload failed: ${data.error}`, 'error'); return; }
     insertAtCursor('\n' + data.markdown + '\n');
+    uploadedImages.push(data.filename);
+    refreshCoverSelect();
     setStatus(`Uploaded ${data.filename} — inserted into editor`, 'success');
   } catch (err) {
     setStatus(`Upload error: ${err.message}`, 'error');
@@ -413,11 +426,28 @@ function insertAtCursor(text) {
   updatePreview();
 }
 
+// ── Cover image select ────────────────────────────────────────────────────────
+const uploadedImages = [];
+
+function refreshCoverSelect() {
+  const sel = document.getElementById('cover-image-select');
+  sel.innerHTML = '<option value="">None</option>';
+  uploadedImages.forEach(f => {
+    const o = document.createElement('option');
+    o.value = f; o.textContent = f;
+    sel.appendChild(o);
+  });
+  if (uploadedImages.length) sel.value = uploadedImages[uploadedImages.length - 1];
+}
+
 // ── Publish ───────────────────────────────────────────────────────────────────
 async function publish() {
-  const title    = document.getElementById('title-input').value.trim();
-  const category = catSel.value;
-  const content  = editor.value.trim();
+  const title       = document.getElementById('title-input').value.trim();
+  const subtitle    = document.getElementById('subtitle-input').value.trim();
+  const category    = catSel.value;
+  const cover_image = document.getElementById('cover-image-select').value;
+  const date        = document.getElementById('date-input').value;
+  const content     = editor.value.trim();
 
   if (!title)    { setStatus('Title is required before publishing', 'error'); return; }
   if (!category) { setStatus('Category is required before publishing', 'error'); return; }
@@ -431,7 +461,7 @@ async function publish() {
     const res = await fetch('/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, category, content }),
+      body: JSON.stringify({ title, subtitle, category, cover_image, date, content }),
     }).then(r => r.json());
 
     if (res.error) {
@@ -447,6 +477,7 @@ async function publish() {
 }
 
 // ── Init ─────────────────────────────────────────────────────────────────────
+document.getElementById('date-input').value = new Date().toISOString().slice(0, 10);
 loadCategories();
 updatePreview();
 </script>
@@ -466,7 +497,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/':
             self._html()
         elif path == '/categories':
-            self._json(get_toc_categories())
+            self._json(get_categories())
         elif path.startswith('/images/'):
             self._image(path[len('/images/'):])
         else:
@@ -547,9 +578,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _publish(self):
         body = self._body()
-        title    = body.get('title', '').strip()
-        content  = body.get('content', '').strip()
-        category = body.get('category', '').strip()
+        title       = body.get('title', '').strip()
+        content     = body.get('content', '').strip()
+        category    = body.get('category', '').strip()
+        subtitle    = body.get('subtitle', '').strip()
+        cover_image = body.get('cover_image', '').strip()
+        date_str    = body.get('date', '').strip()
 
         if not title:
             self._json({'error': 'Title is required'}, 400); return
@@ -558,24 +592,31 @@ class Handler(BaseHTTPRequestHandler):
         if not category:
             self._json({'error': 'Category is required'}, 400); return
 
-        slug     = slugify(title)
-        today    = date.today()
-        filename = f"{today.strftime('%Y-%m-%d')}-{slug}.md"
-        dest     = os.path.join(POSTS_DIR, filename)
+        from datetime import date as date_type
+        try:
+            chapter_date = date_type.fromisoformat(date_str) if date_str else date_type.today()
+        except ValueError:
+            chapter_date = date_type.today()
+
+        slug         = slugify(title)
+        filename     = f"{slug}.qmd"
+        dest         = os.path.join(CHAPTERS_DIR, filename)
+        chapter_path = f"chapters/{filename}"
 
         if os.path.exists(dest):
-            self._json({'error': f'Post already exists: _posts/{filename}'}, 409); return
+            self._json({'error': f'Chapter already exists: chapters/{filename}'}, 409); return
 
-        full = f"---\nlayout: post\ntitle: {title}\n---\n\n{content}\n"
+        full = f"---\ntitle: \"{title}\"\ndate: {chapter_date}\n---\n\n{content}\n"
         with open(dest, 'w') as f:
             f.write(full)
 
-        url = f"{SITE_URL}/{today.strftime('%Y/%m/%d')}/{slug}/"
-        update_toc(title, url, category)
+        update_quarto_chapters(chapter_path, category)
+        update_index(title, chapter_path, category, subtitle, cover_image)
 
+        url = f"{SITE_URL}/chapters/{slug}.html"
         try:
-            subprocess.run(['git', 'add', '_posts/', 'images/'], cwd=REPO_ROOT, check=True)
-            subprocess.run(['git', 'commit', '-m', f'Add post: {title}'], cwd=REPO_ROOT, check=True)
+            subprocess.run(['git', 'add', 'chapters/', 'images/', QUARTO_CONFIG, INDEX_FILE], cwd=REPO_ROOT, check=True)
+            subprocess.run(['git', 'commit', '-m', f'Add chapter: {title}'], cwd=REPO_ROOT, check=True)
             subprocess.run(['git', 'push'], cwd=REPO_ROOT, check=True)
         except subprocess.CalledProcessError as e:
             self._json({'error': str(e), 'url': url}, 500); return

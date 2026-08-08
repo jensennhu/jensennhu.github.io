@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-publish.py — Portfolio post publisher
+publish.py — Portfolio chapter publisher
 
 Usage:
-    python publish.py <post.md> [image1.png image2.jpg ...]
+    python publish.py <chapter.qmd> [image1.png image2.jpg ...]
 
-Copies the markdown file to _posts/ with a date prefix, copies images to
-images/, updates the Table of Contents, then commits and pushes to GitHub.
+Copies the markdown/qmd file to chapters/ with a slugified filename, copies
+images to images/, registers the chapter under the right part in
+_quarto.yml, adds a portfolio card to index.qmd, then commits and pushes.
 """
 
 import os
@@ -16,19 +17,21 @@ import shutil
 import subprocess
 from datetime import date
 
-REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
-POSTS_DIR = os.path.join(REPO_ROOT, "_posts")
-IMAGES_DIR = os.path.join(REPO_ROOT, "images")
-TOC_FILE = os.path.join(POSTS_DIR, "2099-09-09-Table_of_Contents.md")
-SITE_URL = "https://jensennhu.github.io"
+REPO_ROOT     = os.path.dirname(os.path.abspath(__file__))
+CHAPTERS_DIR  = os.path.join(REPO_ROOT, "chapters")
+IMAGES_DIR    = os.path.join(REPO_ROOT, "images")
+INDEX_FILE    = os.path.join(REPO_ROOT, "index.qmd")
+QUARTO_CONFIG = os.path.join(REPO_ROOT, "_quarto.yml")
+SITE_URL      = "https://jensennhu.github.io"
 
+
+# ── Helpers ──────────────────────────────────────────────────────────────────
 
 def slugify(title):
     slug = title.lower()
     slug = re.sub(r"[^\w\s-]", "", slug)
     slug = re.sub(r"[\s_]+", "-", slug)
-    slug = slug.strip("-")
-    return slug
+    return slug.strip("-")
 
 
 def extract_title(md_path):
@@ -41,38 +44,90 @@ def extract_title(md_path):
     return match.group(1).strip().strip("'\"")
 
 
-def get_toc_categories():
-    with open(TOC_FILE, "r") as f:
+# ── index.qmd ────────────────────────────────────────────────────────────────
+
+def get_categories():
+    """Return category names from '## ' headings in index.qmd, in order."""
+    with open(INDEX_FILE, "r") as f:
         content = f.read()
-    # Find lines that are category headings (not frontmatter, not list items)
-    categories = re.findall(r"^([A-Z][^\n-*]+?)\s*$", content, re.MULTILINE)
-    # Filter out frontmatter values
-    skip = {"layout: post", "title: Data Science Projects"}
-    categories = [c for c in categories if c not in skip and not c.startswith("---")]
-    return categories
+    return re.findall(r"^## (.+?)\s*$", content, re.MULTILINE)
 
 
-def update_toc(title, post_url, category):
-    with open(TOC_FILE, "r") as f:
+def update_index(title, chapter_path, category, subtitle="", cover_image=""):
+    """Inject a new portfolio card into the correct section of index.qmd."""
+    with open(INDEX_FILE, "r") as f:
         content = f.read()
 
-    new_link = f"- [{title}]({post_url})"
+    img_tag = (
+        f'    <img src="/images/{cover_image}" alt="{title}">\n'
+        if cover_image else ""
+    )
+    new_card = (
+        f'  <a href="{chapter_path}" class="portfolio-item">\n'
+        f'{img_tag}'
+        f'    <div class="overlay">\n'
+        f'      <div class="title">{title}</div>\n'
+        f'      <div class="subtitle">{subtitle}</div>\n'
+        f'    </div>\n'
+        f'  </a>\n'
+    )
 
-    if category in content:
-        # Insert after the category heading line
-        content = re.sub(
-            rf"(^{re.escape(category)}\s*\n)",
-            rf"\1{new_link}\n",
-            content,
-            flags=re.MULTILINE,
+    # Find the section's fenced ```{=html} portfolio-grid block and insert before its closing </div>
+    new_content, n = re.subn(
+        rf'(## {re.escape(category)}\n\n```{{=html}}\n<div class="portfolio-grid">\n(?:.*\n)*?)(</div>\n```)',
+        lambda m: m.group(1) + new_card + m.group(2),
+        content,
+        count=1,
+    )
+
+    if n == 0:
+        # Category not found — append a new section at the end of the file
+        new_section = (
+            f'\n## {category}\n\n'
+            f'```{{=html}}\n'
+            f'<div class="portfolio-grid">\n'
+            f'{new_card}'
+            f'</div>\n'
+            f'```\n'
         )
-    else:
-        # Append new category + link at end
-        content = content.rstrip() + f"\n\n{category}\n{new_link}\n"
+        new_content = content.rstrip() + "\n" + new_section
 
-    with open(TOC_FILE, "w") as f:
-        f.write(content)
+    with open(INDEX_FILE, "w") as f:
+        f.write(new_content)
 
+
+# ── _quarto.yml ──────────────────────────────────────────────────────────────
+
+def update_quarto_chapters(chapter_path, category):
+    """Register the new chapter under the right part in _quarto.yml's book.chapters list."""
+    with open(QUARTO_CONFIG, "r") as f:
+        content = f.read()
+
+    part_block_re = rf'(    - part: "{re.escape(category)}"\n      chapters:\n(?:        - .+\n)+)'
+    new_content, n = re.subn(
+        part_block_re,
+        lambda m: m.group(1) + f"        - {chapter_path}\n",
+        content,
+        count=1,
+    )
+
+    if n == 0:
+        # Part not found — add a new part block right before the 'format:' key
+        new_part = (
+            f'    - part: "{category}"\n'
+            f'      chapters:\n'
+            f'        - {chapter_path}\n\n'
+        )
+        new_content, n2 = re.subn(r"\nformat:\n", "\n" + new_part + "format:\n", content, count=1)
+        if n2 == 0:
+            print("Warning: could not find 'format:' key in _quarto.yml — appending part at end.")
+            new_content = content.rstrip() + "\n\n" + new_part
+
+    with open(QUARTO_CONFIG, "w") as f:
+        f.write(new_content)
+
+
+# ── Images ────────────────────────────────────────────────────────────────────
 
 def copy_images(image_paths):
     copied = []
@@ -82,7 +137,7 @@ def copy_images(image_paths):
             continue
         dest = os.path.join(IMAGES_DIR, os.path.basename(img_path))
         if os.path.exists(dest):
-            print(f"Warning: image already exists in images/, skipping: {os.path.basename(img_path)}")
+            print(f"Warning: image already exists, skipping: {os.path.basename(img_path)}")
             continue
         shutil.copy2(img_path, dest)
         copied.append(dest)
@@ -90,24 +145,27 @@ def copy_images(image_paths):
     return copied
 
 
-def git_commit_and_push(title, post_dest, image_dests):
-    files_to_stage = [post_dest, TOC_FILE] + image_dests
+# ── Git ───────────────────────────────────────────────────────────────────────
+
+def git_commit_and_push(title, chapter_dest, image_dests):
+    files_to_stage = [chapter_dest, QUARTO_CONFIG, INDEX_FILE] + image_dests
     subprocess.run(["git", "add"] + files_to_stage, cwd=REPO_ROOT, check=True)
-    commit_msg = f"Add post: {title}"
-    subprocess.run(["git", "commit", "-m", commit_msg], cwd=REPO_ROOT, check=True)
+    subprocess.run(["git", "commit", "-m", f"Add chapter: {title}"], cwd=REPO_ROOT, check=True)
     result = subprocess.run(["git", "push"], cwd=REPO_ROOT)
     if result.returncode != 0:
-        print("Warning: git push failed. Files are saved locally — push manually when ready.")
+        print("Warning: git push failed. Files saved locally — push manually when ready.")
     else:
         print("Pushed to GitHub.")
 
 
+# ── CLI entry point ───────────────────────────────────────────────────────────
+
 def main():
     if len(sys.argv) < 2:
-        print("Usage: python publish.py <post.md> [image1.png image2.jpg ...]")
+        print("Usage: python publish.py <chapter.qmd> [image1.png image2.jpg ...]")
         sys.exit(1)
 
-    md_path = sys.argv[1]
+    md_path     = sys.argv[1]
     image_paths = sys.argv[2:]
 
     if not os.path.isfile(md_path):
@@ -115,54 +173,71 @@ def main():
         sys.exit(1)
 
     title = extract_title(md_path)
-    slug = slugify(title)
-    today = date.today()
-    date_prefix = today.strftime("%Y-%m-%d")
-    post_filename = f"{date_prefix}-{slug}.md"
-    post_dest = os.path.join(POSTS_DIR, post_filename)
+    slug  = slugify(title)
 
-    if os.path.exists(post_dest):
-        print(f"Error: post already exists at _posts/{post_filename}")
+    # ── Date ──
+    date_input = input("Chapter date? [YYYY-MM-DD, leave blank for today]: ").strip()
+    if date_input:
+        try:
+            chapter_date = date.fromisoformat(date_input)
+        except ValueError:
+            print(f"Invalid date '{date_input}', using today.")
+            chapter_date = date.today()
+    else:
+        chapter_date = date.today()
+
+    chapter_filename = f"{slug}.qmd"
+    chapter_dest     = os.path.join(CHAPTERS_DIR, chapter_filename)
+    chapter_path     = f"chapters/{chapter_filename}"
+
+    if os.path.exists(chapter_dest):
+        print(f"Error: chapter already exists at chapters/{chapter_filename}")
         sys.exit(1)
 
-    # Copy post
-    shutil.copy2(md_path, post_dest)
-    print(f"Copied post: {post_filename} → _posts/")
+    # Copy chapter (inject date into frontmatter)
+    with open(md_path, "r") as f:
+        src = f.read()
+    if "date:" not in src:
+        src = re.sub(r"(^---\s*\n)", rf"\1date: {chapter_date}\n", src, count=1)
+    with open(chapter_dest, "w") as f:
+        f.write(src)
+    print(f"Created chapter: chapters/{chapter_filename}")
 
     # Copy images
     image_dests = copy_images(image_paths)
 
-    # Build post URL
-    url_date = today.strftime("%Y/%m/%d")
-    post_url = f"{SITE_URL}/{url_date}/{slug}/"
-    print(f"Post URL: {post_url}")
+    print(f"Chapter path: {chapter_path}")
 
-    # Update Table of Contents
-    categories = get_toc_categories()
-    print("\nExisting ToC categories:")
+    # ── Category ──
+    categories = get_categories()
+    print("\nCategories (from index.qmd):")
     for i, cat in enumerate(categories, 1):
         print(f"  {i}. {cat}")
     print(f"  {len(categories) + 1}. New category")
 
     choice = input("\nAdd to which category? Enter number or name: ").strip()
-
     try:
         idx = int(choice) - 1
-        if 0 <= idx < len(categories):
-            category = categories[idx]
-        else:
-            category = input("Enter new category name: ").strip()
+        category = categories[idx] if 0 <= idx < len(categories) else input("New category name: ").strip()
     except ValueError:
-        # They typed a name directly
-        category = choice if choice in categories else choice
+        category = choice
 
-    update_toc(title, post_url, category)
-    print(f"Updated Table of Contents under '{category}'.")
+    # ── index.qmd card info ──
+    subtitle     = input("Card subtitle (e.g. 'Python + R + Scikit-learn'): ").strip()
+    print(f"\nImages in images/: {', '.join(os.listdir(IMAGES_DIR)) or 'none'}")
+    cover_image  = input("Cover image filename (leave blank for none): ").strip()
 
-    # Commit and push
-    git_commit_and_push(title, post_dest, image_dests)
+    # Update files
+    update_quarto_chapters(chapter_path, category)
+    print(f"Registered chapter under '{category}' in _quarto.yml.")
 
-    print(f"\nDone! Your post will be live at:\n  {post_url}")
+    update_index(title, chapter_path, category, subtitle, cover_image)
+    print(f"Updated index.qmd under '{category}'.")
+
+    git_commit_and_push(title, chapter_dest, image_dests)
+
+    print(f"\nDone! Once the publish workflow runs, your chapter will be live at:")
+    print(f"  {SITE_URL}/chapters/{slug}.html")
     print("(Allow a minute or two for GitHub Actions to build.)")
 
 

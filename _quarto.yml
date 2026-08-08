@@ -1,0 +1,61 @@
+project:
+  type: book
+  output-dir: _book
+
+book:
+  title: "Jensen Hu"
+  subtitle: "Data Science Portfolio"
+  author: "Jensen Hu"
+  date: last-modified
+  date-format: "MMMM D, YYYY"
+  repo-url: https://github.com/jensennhu/jensennhu.github.io
+  repo-actions: [edit, issue, source]
+  repo-branch: master
+  favicon: public/favicon.ico
+  search: true
+  sharing: [linkedin]
+  reader-mode: true
+  page-navigation: true
+  page-footer:
+    center: |
+      &copy; 2026 Jensen Hu. All rights reserved.
+  sidebar:
+    collapse-level: 1
+    style: floating
+
+  chapters:
+    - index.qmd
+
+    - part: "Automating Reporting Methods"
+      chapters:
+        - chapters/finance-reporting.qmd
+        - chapters/covid19-email-report.qmd
+
+    - part: "AI-Supported Projects"
+      chapters:
+        - chapters/spike-detection.qmd
+
+    - part: "Data Exploration & Visualization"
+      chapters:
+        - chapters/nyc-social-vulnerability-mental-health.qmd
+
+format:
+  html:
+    theme:
+      light: [cosmo, custom.scss]
+    code-tools: true
+    code-copy: true
+    code-fold: true
+    code-overflow: wrap
+    code-line-numbers: true
+    toc: true
+    toc-depth: 3
+    fig-responsive: true
+    linestretch: 1.6
+    smooth-scroll: true
+
+execute:
+  eval: false
+  freeze: auto
+  warning: false
+  message: false

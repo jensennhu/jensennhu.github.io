@@ -41,3 +41,8 @@ validation-report.json
 # Folders to ignore
 node_modules
 bower_components
+
+/.quarto/
+/_book/
+/_freeze/
+**/*.quarto_ipynb
