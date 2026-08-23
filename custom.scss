@@ -107,6 +107,29 @@ $link-color: $primary;
   margin: 0;
 }
 
+.resume-section {
+  margin-bottom: 8px;
+}
+
+.resume-button {
+  display: inline-block;
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: $primary;
+  color: #fff;
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  transition: box-shadow 0.3s ease, transform 0.3s ease;
+}
+
+.resume-button:hover {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  transform: translateY(-2px);
+  color: #fff;
+}
+
 #quarto-document-content h2 {
   font-size: 1.1rem;
   font-weight: 600;

@@ -14,6 +14,16 @@ aliases:
 </div>
 ```
 
+## Resume
+
+```{=html}
+<div class="resume-section">
+  <a href="/public/resume/jensen-hu-resume.pdf" class="resume-button" target="_blank" rel="noopener">
+    View / Download Résumé (PDF)
+  </a>
+</div>
+```
+
 ## Automating Reporting Methods
 
 ```{=html}
