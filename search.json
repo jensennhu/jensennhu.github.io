@@ -4,7 +4,17 @@
     "href": "index.html",
     "title": "Jensen Hu",
     "section": "",
-    "text": "0.1 Automating Reporting Methods",
+    "text": "0.1 Resume",
+    "crumbs": [
+      "<span class='chapter-number'>1</span>  <span class='chapter-title'>About</span>"
+    ]
+  },
+  {
+    "objectID": "index.html#resume",
+    "href": "index.html#resume",
+    "title": "Jensen Hu",
+    "section": "",
+    "text": "View / Download Résumé (PDF)",
     "crumbs": [
       "<span class='chapter-number'>1</span>  <span class='chapter-title'>About</span>"
     ]
@@ -13,8 +23,8 @@
     "objectID": "index.html#automating-reporting-methods",
     "href": "index.html#automating-reporting-methods",
     "title": "Jensen Hu",
-    "section": "",
-    "text": "Finance Tracking Automation\n      Plaid + Google Sheets + R\n    \n  \n  \n    \n    \n      COVID Email Reporting\n      Automated Pandemic Reports",
+    "section": "0.2 Automating Reporting Methods",
+    "text": "0.2 Automating Reporting Methods\n\n  \n    \n    \n      Finance Tracking Automation\n      Plaid + Google Sheets + R\n    \n  \n  \n    \n    \n      COVID Email Reporting\n      Automated Pandemic Reports",
     "crumbs": [
       "<span class='chapter-number'>1</span>  <span class='chapter-title'>About</span>"
     ]
@@ -23,8 +33,8 @@
     "objectID": "index.html#ai-supported-projects",
     "href": "index.html#ai-supported-projects",
     "title": "Jensen Hu",
-    "section": "0.2 AI-Supported Projects",
-    "text": "0.2 AI-Supported Projects\n\n  \n    \n    \n      Spike Detection\n      Computer Vision - BI-LSTM",
+    "section": "0.3 AI-Supported Projects",
+    "text": "0.3 AI-Supported Projects\n\n  \n    \n    \n      Spike Detection\n      Computer Vision - BI-LSTM",
     "crumbs": [
       "<span class='chapter-number'>1</span>  <span class='chapter-title'>About</span>"
     ]
@@ -33,8 +43,8 @@
     "objectID": "index.html#data-exploration-visualization",
     "href": "index.html#data-exploration-visualization",
     "title": "Jensen Hu",
-    "section": "0.3 Data Exploration & Visualization",
-    "text": "0.3 Data Exploration & Visualization\n\n  \n    \n    \n      NYC Social Vulnerability\n      Child Mental Health Need",
+    "section": "0.4 Data Exploration & Visualization",
+    "text": "0.4 Data Exploration & Visualization\n\n  \n    \n    \n      NYC Social Vulnerability\n      Child Mental Health Need",
     "crumbs": [
       "<span class='chapter-number'>1</span>  <span class='chapter-title'>About</span>"
     ]
@@ -44,7 +54,7 @@
     "href": "chapters/finance-reporting.html",
     "title": "2  Tracking Finances with Plaid, GoogleSheets, and R",
     "section": "",
-    "text": "Aim: Improve awareness of expenses and flow of money.\nIntroduction: Knowing where your money goes is important. Did I spend beyond my budget on groceries this month? Am I spending more than 50% of my income on rent? Is lifestyle creep affecting my savings? When will I pay off my loans at my current savings rate? The only way to confidently answer these questions is by tracking your finances. Several years ago I used a free app called Mint that let you link your bank accounts and credit cards, etc. , it provided analytics, trends, and allowed me to refresh my balance and see all my transactions in one area. I loved using Mint, but alas, all good things come to an end and Mint shutdown. With that, I decided to build my own financial tracking tool.\nMethods:\nGoogle Sheets (Plaid bank feeds) → contains underlying google app script\n        │\n        ▼\n01a_data_prep_live.R        ← cleans balances, transactions, budget\n        │\n        ▼\n  .RDS intermediates\n        │\n        ├──▶ 02a_data_analytics.Rmd   → Main finance dashboard (HTML)\n        └──▶ 03a_md_accounts.Rmd      → Daily email snapshot (Markdown)\n\nGitHub Actions runs the full pipeline daily at 7 AM UTC,\ncommits outputs, and emails the account summary.\nCloudflare pages hosts html output produced from 02a_data_analytics.Rmd\n\n\n\nLayer\nTools\n\n\n\n\nData source\nPersonal bank account, transaction data\n\n\nData ingestion\nPlaid → Google Sheets (https://github.com/williamlmao/plaid-to-gsheets), googlesheets4, googledrive\n\n\nData processing\ndplyr, tidyr, lubridate, janitor\n\n\nVisualization\nggplot2, patchwork\n\n\nReporting\nrmarkdown, DT, formattable, fontawesome\n\n\nAutomation\nGitHub Actions (daily cron)\n\n\nHosting\nCloudflare Pages\n\n\n\nLessons Learned:\n\nThis was my first time working with a 3-legged auth api. The process of gathering and storing access_tokens for each of my accounts could probably be improved by integrating an auth page into my application frontend instead of manual one-off auth and copy-pasting access_tokens into my google app script.\nThe Google app script + google sheet as the backend works fine. A later improvement for better security and flow can be migrating this to a sql database.\nPlaid’s categorization of expenses isn’t perfect so mapping categories to correct labels requires continued iteration. The current case_when code structure to clean expense categories (shown below) is unwieldy and lacks as a robust long term solution. Listing these categories/rules into a separate googlesheet tab or local csv to serve as a look-up may be a more transparent and easily editable solution.\n\nmain_category = case_when(plaid_category_1 == \"Shops\" & plaid_category_2 == \"Supermarkets and Groceries\"  ~ \"Groceries\" ...)\nSample Pictures:\n\n\n\nnetworth_obfs\n\n\n\n\n\npaycheck_overlay\n\n\n\n\n\ntest\n\n\nCheck out the github project here\nDisclaimer: the opinions expressed and analyses performed are solely my own and do not necessarily reflect the official policy or position of my employer.",
+    "text": "Aim: Improve awareness of expenses and flow of money.\nIntroduction: Knowing where your money goes is important. Did I spend beyond my budget on groceries this month? Am I spending more than 50% of my income on rent? Is lifestyle creep affecting my savings? When will I pay off my loans at my current savings rate? The only way to confidently answer these questions is by tracking your finances. Several years ago I used a free app called Mint that let you link your bank accounts and credit cards, etc. , it provided analytics, trends, and allowed me to refresh my balance and see all my transactions in one area. I loved using Mint, but alas, all good things come to an end and Mint shutdown. With that, I decided to build my own financial tracking tool.\nMethods:\nGoogle Sheets (Plaid bank feeds) → contains underlying google app script\n        │\n        ▼\n01a_data_prep_live.R        ← cleans balances, transactions, budget\n        │\n        ▼\n  .RDS intermediates\n        │\n        ├──▶ 02a_data_analytics.Rmd   → Main finance dashboard (HTML)\n        └──▶ 03a_md_accounts.Rmd      → Daily email snapshot (Markdown)\n\nGitHub Actions runs the full pipeline daily at 7 AM UTC,\ncommits outputs, and emails the account summary.\nCloudflare pages hosts html output produced from 02a_data_analytics.Rmd\n\n\n\nLayer\nTools\n\n\n\n\nData source\nPersonal bank account, transaction data\n\n\nData ingestion\nPlaid → Google Sheets (https://github.com/williamlmao/plaid-to-gsheets), googlesheets4, googledrive\n\n\nData processing\ndplyr, tidyr, lubridate, janitor\n\n\nVisualization\nggplot2, patchwork\n\n\nReporting\nrmarkdown, DT, formattable, fontawesome\n\n\nAutomation\nGitHub Actions (daily cron)\n\n\nHosting\nCloudflare Pages\n\n\n\nLessons Learned:\n\nThis was my first time working with a 3-legged auth api. The process of gathering and storing access_tokens for each of my accounts could probably be improved by integrating an auth page into my application frontend instead of manual one-off auth and copy-pasting access_tokens into my google app script.\nThe Google app script + google sheet as the backend works fine. A later improvement for better security and flow can be migrating this to a sql database.\nPlaid’s categorization of expenses isn’t perfect so mapping categories to correct labels requires continued iteration. The current case_when code structure to clean expense categories (shown below) is unwieldy and lacks as a robust long term solution. Listing these categories/rules into a separate googlesheet tab or local csv to serve as a look-up may be a more transparent and easily editable solution.\n\nmain_category = case_when(plaid_category_1 == \"Shops\" & plaid_category_2 == \"Supermarkets and Groceries\"  ~ \"Groceries\" ...)\nSample Pictures:\n\n\n\nnetworth_obfs\n\n\n\n\n\npaycheck_overlay\n\n\nCheck out the github project here\nDisclaimer: the opinions expressed and analyses performed are solely my own and do not necessarily reflect the official policy or position of my employer.",
     "crumbs": [
       "Automating Reporting Methods",
       "<span class='chapter-number'>2</span>  <span class='chapter-title'>Tracking Finances with Plaid, GoogleSheets, and R</span>"
