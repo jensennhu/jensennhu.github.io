@@ -46,3 +46,5 @@ bower_components
 /_book/
 /_freeze/
 **/*.quarto_ipynb
+
+__pycache__/

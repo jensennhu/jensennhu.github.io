@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Site Editor</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    background: #f6f8fa; color: #24292f; height: 100vh;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    background: #24292f; color: #e6edf3; padding: 9px 16px;
+    display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+  }
+  header h1 { font-size: 15px; font-weight: 600; margin-right: 8px; }
+  .spacer { flex: 1; }
+  select, input[type="text"] {
+    padding: 5px 10px; border: 1px solid #d0d7de; border-radius: 6px;
+    font-size: 13px; color: #24292f; background: #fff; max-width: 340px;
+  }
+  button, .button {
+    border: 1px solid #57606a; background: transparent; color: #e6edf3;
+    padding: 5px 14px; border-radius: 6px; font-size: 13px; font-weight: 600;
+    cursor: pointer; text-decoration: none; white-space: nowrap;
+  }
+  button:hover:not(:disabled), .button:hover { background: #3a4149; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: #1a7f37; border-color: #1a7f37; color: #fff; }
+  button.primary:hover:not(:disabled) { background: #156d30; }
+  :focus-visible { outline: 2px solid #54aeff; outline-offset: 1px; }
+
+  .panes { flex: 1; display: flex; min-height: 0; }
+  #source-pane { width: 42%; min-width: 260px; display: flex; flex-direction: column; background: #fff; }
+  #site-pane { flex: 1; min-width: 260px; background: #fff; }
+  #site { width: 100%; height: 100%; border: 0; display: block; }
+  #divider { width: 6px; cursor: col-resize; background: #d0d7de; flex-shrink: 0; }
+  #divider:hover, body.resizing #divider { background: #54aeff; }
+  body.resizing, body.resizing * { cursor: col-resize !important; user-select: none; }
+  body.resizing #site, body.dragging #site { pointer-events: none; }
+
+  /* The backdrop sits exactly behind the textarea and paints the highlight. */
+  .code { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+  #backdrop, #source {
+    position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 16px;
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+    font-size: 13px; line-height: 1.65; tab-size: 2;
+    white-space: pre-wrap; overflow-wrap: break-word; word-break: normal;
+    overflow-y: scroll;
+  }
+  #backdrop { color: transparent; pointer-events: none; }
+  #backdrop mark { background: #fff3bf; color: transparent; }
+  #source { background: transparent; color: #24292f; resize: none; outline: none; }
+
+  #statusbar {
+    background: #24292f; color: #adbac7; padding: 5px 14px; font-size: 12px;
+    flex-shrink: 0; max-height: 30vh; overflow-y: auto; white-space: pre-wrap;
+  }
+  #statusbar.busy { color: #e3b341; }
+  #statusbar.error { color: #ffa198; }
+  #statusbar.success { color: #56d364; }
+
+  dialog { margin: auto; border: 1px solid #d0d7de; border-radius: 10px; padding: 20px; width: min(480px, 92vw); }
+  dialog::backdrop { background: rgba(0,0,0,0.35); }
+  dialog h2 { font-size: 16px; margin-bottom: 8px; }
+  dialog p { font-size: 13px; color: #57606a; margin-bottom: 12px; }
+  dialog label { display: block; font-size: 13px; margin: 6px 0; overflow-wrap: anywhere; }
+  dialog input[type="text"] { width: 100%; max-width: none; margin-top: 4px; }
+  dialog .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  dialog button:not(.primary) { color: #24292f; border-color: #d0d7de; }
+  dialog button:not(.primary):hover { background: #f6f8fa; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Site Editor</h1>
+  <select id="file" aria-label="File being edited"></select>
+  <div class="spacer"></div>
+  <a class="button" href="/new">New post</a>
+  <button id="save" title="⌘S / Ctrl+S">Save &amp; preview</button>
+  <button id="publish" class="primary">Publish…</button>
+</header>
+
+<div class="panes">
+  <div id="source-pane">
+    <div class="code">
+      <div id="backdrop" aria-hidden="true"></div>
+      <textarea id="source" spellcheck="true" aria-label="Source"></textarea>
+    </div>
+  </div>
+  <div id="divider"></div>
+  <div id="site-pane"><iframe id="site" title="Site preview"></iframe></div>
+</div>
+
+<div id="statusbar" role="status">Loading…</div>
+
+<dialog id="publish-dialog">
+  <form method="dialog">
+    <h2>Publish to the live site</h2>
+    <p id="publish-info"></p>
+    <div id="publish-files"></div>
+    <label>Commit message <input type="text" id="message"></label>
+    <div class="row">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="ok" class="primary" id="publish-ok">Commit &amp; push</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const source = $('source'), backdrop = $('backdrop'), site = $('site'), fileSel = $('file');
+
+const buffers = {};      // path -> {text, saved, hash}; unsaved edits survive switching files
+let current = null;      // path being edited
+let mark = null;         // [start, end] of the highlighted source range
+let busy = false;
+let renderFailed = false;
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+
+function setStatus(msg, state = '') {
+  $('statusbar').className = state;
+  $('statusbar').textContent = msg;
+}
+
+async function api(url, body) {
+  const res = await fetch(url, body === undefined ? {} : {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+const isDirty = path => buffers[path] && buffers[path].text !== buffers[path].saved;
+const dirtyFiles = () => Object.keys(buffers).filter(isDirty);
+
+function refreshControls() {
+  for (const o of fileSel.options) o.textContent = (isDirty(o.value) ? '● ' : '') + o.value;
+  $('save').disabled = busy || !dirtyFiles().length;
+  $('publish').disabled = busy;
+}
+
+function setBusy(value) { busy = value; refreshControls(); }
+
+// ── Source pane ────────────────────────────────────────────────────────────
+
+function paintBackdrop() {
+  const text = source.value;
+  backdrop.textContent = '';
+  if (mark) {
+    const m = document.createElement('mark');
+    m.textContent = text.slice(mark[0], mark[1]);
+    backdrop.append(text.slice(0, mark[0]), m, text.slice(mark[1]) + '\n');
+  } else {
+    backdrop.append(text + '\n');
+  }
+  backdrop.scrollTop = source.scrollTop;
+}
+
+function highlight(range) {
+  mark = range;
+  source.focus({ preventScroll: true });
+  source.setSelectionRange(range[0], range[0]);
+  paintBackdrop();
+  const m = backdrop.querySelector('mark');
+  source.scrollTop = Math.max(0, m.offsetTop - source.clientHeight / 4);
+  backdrop.scrollTop = source.scrollTop;
+}
+
+source.addEventListener('scroll', () => { backdrop.scrollTop = source.scrollTop; });
+
+source.addEventListener('input', () => {
+  const buf = buffers[current];
+  if (mark) {
+    // Keep the highlight attached to its block as text is typed around it.
+    const delta = source.value.length - buf.text.length;
+    const editStart = source.selectionStart - Math.max(delta, 0);
+    if (editStart < mark[0]) mark = null;
+    else if (editStart <= mark[1]) mark = [mark[0], Math.max(mark[0], mark[1] + delta)];
+  }
+  buf.text = source.value;
+  paintBackdrop();
+  refreshControls();
+});
+
+async function openFile(path) {
+  if (!buffers[path]) {
+    const data = await api('/api/file?path=' + encodeURIComponent(path));
+    buffers[path] ||= { text: data.text, saved: data.text, hash: data.hash };
+  }
+  if (current !== path) {
+    current = path;
+    mark = null;
+    source.value = buffers[path].text;
+    source.scrollTop = 0;
+    source.setSelectionRange(0, 0);
+    paintBackdrop();
+  }
+  fileSel.value = path;
+  refreshControls();
+}
+
+// ── Mapping a clicked element to its source ────────────────────────────────
+
+const isWord = /[\p{L}\p{N}]/u;
+const norm = s => [...s.normalize('NFC')].filter(c => isWord.test(c)).join('').toLowerCase();
+
+// Letters and digits only, plus each one's offset, so markup never blocks a match.
+function indexSource(text, from) {
+  let chars = '';
+  const pos = [];
+  for (let i = from; i < text.length;) {
+    const c = String.fromCodePoint(text.codePointAt(i));
+    if (isWord.test(c)) for (const l of c.toLowerCase()) {
+      chars += l;
+      for (let k = 0; k < l.length; k++) pos.push(i);
+    }
+    i += c.length;
+  }
+  return { chars, pos };
+}
+
+const lineStart = (t, i) => t.lastIndexOf('\n', i - 1) + 1;
+const lineEnd = (t, i) => { const e = t.indexOf('\n', i); return e < 0 ? t.length : e; };
+const lineAt = (t, i) => [lineStart(t, i), lineEnd(t, i)];
+
+function bodyStart(text) {
+  const m = /^---\r?\n[\s\S]*?\n---[ \t]*(\n|$)/.exec(text);
+  return m ? m[0].length : 0;
+}
+
+function findLine(text, regex) {
+  const m = regex.exec(text);
+  return m && lineAt(text, m.index);
+}
+
+function findHeading(text, title) {
+  const want = norm(title);
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    const m = /^#{1,6}\s+(.*?)(\s*\{[^}]*\})?\s*$/.exec(line);
+    if (m && norm(m[1]) === want) return [offset, offset + line.length];
+    offset += line.length + 1;
+  }
+  return null;
+}
+
+function findText(text, wanted, from, isItem) {
+  const { chars, pos } = indexSource(text, from);
+  const want = norm(wanted);
+  if (!want) return null;
+  let at = chars.indexOf(want), len = want.length;
+  for (const n of [80, 50, 30, 18, 10]) {
+    if (at >= 0) break;
+    if (n < want.length) { len = n; at = chars.indexOf(want.slice(0, n)); }
+  }
+  if (at < 0) return null;
+  const start = pos[at];
+  let end = pos[at + len - 1];
+  if (len < want.length) {
+    // Link URLs etc. interrupted the match: look for the tail, else take the paragraph.
+    const tail = want.slice(-Math.min(20, want.length - len));
+    const t = tail.length >= 8 ? chars.indexOf(tail, at + len) : -1;
+    if (t >= 0 && t - at < want.length * 3 + 300) end = pos[t + tail.length - 1];
+    else if (!isItem) { const blank = text.indexOf('\n\n', start); end = blank < 0 ? text.length : blank; }
+  }
+  return [lineStart(text, start), lineEnd(text, end)];
+}
+
+function visibleText(el) {
+  const copy = el.cloneNode(true);
+  copy.querySelectorAll('.header-section-number, .chapter-number, button, script, style').forEach(n => n.remove());
+  return copy.textContent;
+}
+
+const baseName = url => decodeURIComponent((url || '').split(/[?#]/)[0].split('/').pop());
+
+const TARGETS = [
+  '.sidebar-title', '.sidebar-item-container', '.nav-footer',
+  '#title-block-header .title', '#title-block-header .subtitle',
+  '#title-block-header .quarto-title-meta-contents',
+  'main .portfolio-item', 'main .resume-button', 'main img', 'main pre', 'main tr',
+  'main li', 'main p', 'main h1', 'main h2', 'main h3', 'main h4', 'main h5', 'main h6',
+].join(',');
+
+const CONFIG = '_quarto.yml';
+
+function targetOf(node) {
+  if (!node || !node.closest) return null;
+  // Breadcrumbs, page-to-page links and search results are generated, with no source of their own.
+  if (node.closest('.quarto-page-breadcrumbs, .page-navigation, #quarto-search-results')) return null;
+  if (node.closest('#title-block-header')) return node.closest('.title, .subtitle, .quarto-title-meta-contents');
+  return node.closest(TARGETS);
+}
+
+/** Return {path, find(text) -> range|null} for a site element. */
+function describe(el, page) {
+  const text = visibleText(el);
+  const line = (path, re) => ({ path, find: t => findLine(t, re) });
+
+  if (el.matches('.sidebar-title')) return line(CONFIG, /^  title:/m);
+  if (el.matches('.nav-footer')) return { path: CONFIG, find: t => {
+    const m = /^  page-footer:.*(\n    .*)*/m.exec(t);
+    return m && [m.index, m.index + m[0].length];
+  } };
+  if (el.matches('.sidebar-item-container')) {
+    const href = el.querySelector('a').getAttribute('href');   // section headings have none
+    const file = href === null ? '' : (baseName(href) || 'index.html').replace(/\.html$/, '.qmd');
+    return { path: CONFIG, find: t => {
+      const lines = t.split('\n');
+      const i = lines.findIndex(l => /^\s*-/.test(l) && (file.endsWith('.qmd')
+        ? l.trim().endsWith(file)
+        : /part:/.test(l) && norm(l) === 'part' + norm(text)));
+      if (i < 0) return null;
+      const start = lines.slice(0, i).join('\n').length + (i ? 1 : 0);
+      return [start, start + lines[i].length];
+    } };
+  }
+  if (el.closest('#title-block-header')) {
+    const key = el.matches('.title') ? 'title' : el.matches('.subtitle') ? 'subtitle'
+      : el.querySelector('.date') ? 'date' : 'author';
+    // The home page header shows the book's own title, set in _quarto.yml.
+    return page === 'index.qmd' || key === 'author'
+      ? line(CONFIG, new RegExp(`^  ${key}:`, 'm'))
+      : line(page, new RegExp(`^${key}:`, 'm'));
+  }
+
+  // A paragraph holding only an image is found by the image.
+  if (!norm(text) && el.querySelector('img')) el = el.querySelector('img');
+
+  // Search after the nearest heading above first, so repeated text resolves correctly.
+  let above = null;
+  for (const h of el.ownerDocument.querySelectorAll('main section > h1, main section > h2, main section > h3, main section > h4')) {
+    if (h !== el && h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) above = h;
+  }
+  return { path: page, find: t => {
+    const body = bodyStart(t);
+    const heading = above && findHeading(t, visibleText(above));
+    const froms = heading ? [heading[1], body] : [body];
+    for (const from of froms) {
+      let range = null;
+      if (/^H[1-6]$/.test(el.tagName)) range = findHeading(t, text);
+      else if (el.matches('.portfolio-item')) {
+        const at = t.indexOf(baseName(el.getAttribute('href')).replace(/\.html$/, '.qmd'), from);
+        const close = at < 0 ? -1 : t.indexOf('</a>', at);
+        if (close >= 0) range = [lineStart(t, at), lineEnd(t, close)];
+      } else if (el.tagName === 'IMG') {
+        const name = baseName(el.getAttribute('src'));
+        let at = t.indexOf(name, from);
+        if (at < 0) at = t.indexOf(encodeURI(name), from);
+        if (at >= 0) range = lineAt(t, at);
+      }
+      range ||= findText(t, text, from, el.matches('li, tr'));
+      if (range) return range;
+    }
+    return null;
+  } };
+}
+
+async function editElement(el) {
+  try {
+    const target = describe(el, pageSource());
+    if (!target.path) { setStatus('This page has no editable source file.', 'error'); return; }
+    await openFile(target.path);
+    const range = target.find(source.value);
+    if (range) { highlight(range); setStatus(`Editing ${target.path}`); }
+    else setStatus(`Opened ${target.path}, but could not find the exact spot for that element.`, 'error');
+  } catch (err) { setStatus(err.message, 'error'); }
+}
+
+// ── Site pane ──────────────────────────────────────────────────────────────
+
+/** The source file behind the page now showing, e.g. /site/chapters/x.html -> chapters/x.qmd */
+function pageSource() {
+  let p = decodeURIComponent(site.contentWindow.location.pathname).replace(/^\/site\//, '');
+  if (!p || p.endsWith('/')) p += 'index.html';
+  const path = p.replace(/\.html$/, '.qmd');
+  return [...fileSel.options].some(o => o.value === path) ? path : null;
+}
+
+let restoreScroll = null;
+
+site.addEventListener('load', async () => {
+  const doc = site.contentDocument;
+  if (!doc || !doc.body || !site.contentWindow.location.pathname.startsWith('/site/')) return;
+  attachPicker(doc);
+  if (restoreScroll !== null) {
+    site.contentWindow.scrollTo({ top: restoreScroll, behavior: 'instant' });
+    restoreScroll = null;
+    return;                       // same page after a save: keep the open file as it is
+  }
+  const path = pageSource();
+  if (path) try { await openFile(path); } catch (err) { setStatus(err.message, 'error'); }
+});
+
+function attachPicker(doc) {
+  const style = doc.createElement('style');
+  style.textContent = `
+    .se-hover { outline: 2px solid #0969da !important; outline-offset: 2px; }
+    #se-edit { position: fixed; z-index: 99999; display: none; padding: 3px 10px; border: 0;
+      border-radius: 6px; background: #0969da; color: #fff; font: 600 12px -apple-system, sans-serif; cursor: pointer; }`;
+  const button = doc.createElement('button');
+  button.id = 'se-edit';
+  button.type = 'button';
+  button.textContent = 'Edit';
+  doc.head.append(style);
+  doc.body.append(button);
+
+  let hovered = null;
+  const hover = el => {
+    if (hovered) hovered.classList.remove('se-hover');
+    hovered = el;
+    button.style.display = el ? 'block' : 'none';
+    if (!el) return;
+    el.classList.add('se-hover');
+    const r = el.getBoundingClientRect();
+    const width = doc.documentElement.clientWidth;
+    button.style.left = Math.max(0, Math.min(r.right, width) - button.offsetWidth) + 'px';
+    button.style.top = Math.max(0, r.top) + 'px';
+  };
+
+  let mouse = null;
+  doc.addEventListener('mousemove', e => {
+    mouse = [e.clientX, e.clientY];
+    if (e.target === button) return;
+    const el = targetOf(e.target);
+    if (el !== hovered) hover(el);
+  });
+  doc.addEventListener('scroll', () => {
+    hover(null);
+    if (mouse) hover(targetOf(doc.elementFromPoint(...mouse)));
+  }, { passive: true });
+  doc.documentElement.addEventListener('mouseleave', () => { mouse = null; hover(null); });
+
+  // Capture phase, so this runs before Quarto's own click handlers.
+  doc.addEventListener('click', e => {
+    if (e.target === button) {
+      e.preventDefault(); e.stopPropagation();
+      if (hovered) editElement(hovered);
+      return;
+    }
+    const link = e.target.closest && e.target.closest('a[href]');
+    if (link) {
+      const url = new URL(link.href, doc.baseURI);
+      const isPage = url.origin === location.origin && url.pathname.startsWith('/site/')
+        && /(\.html|\/)$/.test(url.pathname);
+      if (!isPage && /^https?:$/.test(url.protocol)) {
+        e.preventDefault(); e.stopPropagation();
+        window.open(url.href, '_blank', 'noopener');
+      }
+      return;                     // links inside the site navigate as normal
+    }
+    if (e.target.closest && e.target.closest('button, input, summary')) return;
+    if (!doc.getSelection().isCollapsed) return;   // the user is selecting text
+    const el = targetOf(e.target);
+    if (el) editElement(el);
+  }, true);
+
+  doc.addEventListener('keydown', saveShortcut);
+}
+
+function reloadSite() {
+  restoreScroll = site.contentWindow.scrollY;
+  site.contentWindow.location.reload();
+}
+
+fileSel.addEventListener('change', async () => {
+  const path = fileSel.value;
+  try {
+    await openFile(path);
+    if (path.endsWith('.qmd') && pageSource() !== path) {
+      site.src = '/site/' + path.replace(/\.qmd$/, '.html');
+    }
+  } catch (err) { setStatus(err.message, 'error'); }
+});
+
+// ── Save and publish ───────────────────────────────────────────────────────
+
+async function save() {
+  if (busy) return false;
+  setBusy(true);
+  try {
+    for (const path of dirtyFiles()) {
+      const buf = buffers[path], text = buf.text;
+      const data = await api('/api/save', { path, text, hash: buf.hash });
+      buf.saved = text;
+      buf.hash = data.hash;
+    }
+    setStatus('Saved. Rendering the site…', 'busy');
+    renderFailed = true;
+    await api('/api/render', {});
+    renderFailed = false;
+    reloadSite();
+    setStatus('Saved and rendered. Not live until you publish.', 'success');
+    return true;
+  } catch (err) {
+    setStatus(err.message, 'error');
+    return false;
+  } finally { setBusy(false); }
+}
+
+function saveShortcut(e) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if (dirtyFiles().length) save();
+  }
+}
+document.addEventListener('keydown', saveShortcut);
+$('save').addEventListener('click', save);
+
+$('publish').addEventListener('click', async () => {
+  if ((dirtyFiles().length || renderFailed) && !await save()) return;
+  try {
+    const { files, branch, ahead } = await api('/api/changes');
+    if (!files.length && !ahead) { setStatus('Nothing to publish: no changes since the last commit.'); return; }
+    $('publish-info').textContent = `Commits the checked files and pushes ${branch} to GitHub.`
+      + (ahead ? ` ${ahead} earlier unpushed commit(s) will go too.` : '');
+    $('publish-files').replaceChildren(...files.map(f => {
+      const label = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox'; box.checked = true; box.value = f;
+      label.append(box, ' ' + f);
+      return label;
+    }));
+    $('message').value = files.length === 1 ? `Update ${files[0]}` : 'Update site content';
+    $('publish-dialog').returnValue = '';
+    $('publish-dialog').showModal();
+    $('publish-ok').focus();
+  } catch (err) { setStatus(err.message, 'error'); }
+});
+
+$('publish-dialog').addEventListener('close', async () => {
+  if ($('publish-dialog').returnValue !== 'ok') return;
+  const files = [...$('publish-files').querySelectorAll('input:checked')].map(b => b.value);
+  setBusy(true);
+  setStatus('Committing and pushing…', 'busy');
+  try {
+    const { url } = await api('/api/publish', { files, message: $('message').value });
+    setStatus(`Pushed. GitHub Actions will update ${url} in a minute or two.`, 'success');
+  } catch (err) { setStatus(err.message, 'error'); }
+  finally { setBusy(false); }
+});
+
+// The Cancel button must not be what Enter triggers in the message field.
+$('message').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); $('publish-dialog').close('ok'); }
+});
+
+window.addEventListener('beforeunload', e => { if (dirtyFiles().length) e.preventDefault(); });
+
+// ── Image drop ─────────────────────────────────────────────────────────────
+
+let dragDepth = 0;
+const hasFiles = e => [...e.dataTransfer.types].includes('Files');
+document.addEventListener('dragenter', e => { if (hasFiles(e)) { dragDepth++; document.body.classList.add('dragging'); } });
+document.addEventListener('dragleave', e => {
+  if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); }
+});
+document.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+document.addEventListener('drop', async e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove('dragging');
+  const images = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/'));
+  if (!images.length) { setStatus('Only image files can be dropped here.', 'error'); return; }
+  try {
+    for (const file of images) {
+      const data = await new Promise((ok, fail) => {
+        const r = new FileReader();
+        r.onload = () => ok(r.result.split(',')[1]);
+        r.onerror = () => fail(r.error);
+        r.readAsDataURL(file);
+      });
+      const res = await api('/upload-image', { filename: file.name, data });
+      source.setRangeText('\n' + res.markdown + '\n', source.selectionStart, source.selectionEnd, 'end');
+      source.dispatchEvent(new Event('input'));
+      setStatus(`Added images/${res.filename}`, 'success');
+    }
+  } catch (err) { setStatus(err.message, 'error'); }
+});
+
+// ── Resizable panes ────────────────────────────────────────────────────────
+
+$('divider').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  $('divider').setPointerCapture(e.pointerId);
+  document.body.classList.add('resizing');
+});
+$('divider').addEventListener('pointermove', e => {
+  if (document.body.classList.contains('resizing')) {
+    $('source-pane').style.width = Math.min(Math.max(e.clientX, 260), innerWidth - 270) + 'px';
+  }
+});
+$('divider').addEventListener('lostpointercapture', () => document.body.classList.remove('resizing'));
+
+// ── Start ──────────────────────────────────────────────────────────────────
+
+(async () => {
+  setBusy(true);
+  try {
+    const { files, stale } = await api('/api/state');
+    fileSel.replaceChildren(...files.map(f => new Option(f, f)));
+    await openFile('index.qmd');
+    if (stale) {
+      setStatus('Rendering the site…', 'busy');
+      await api('/api/render', {});
+    }
+    setStatus('Click anything on the site to edit it. Links still navigate; hover one and press Edit to change it.');
+  } catch (err) { setStatus(err.message, 'error'); }
+  finally {
+    setBusy(false);
+    site.src = '/site/index.html';
+  }
+})();
+</script>
+</body>
+</html>

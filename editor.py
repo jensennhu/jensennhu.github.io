@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """
-editor.py — Browser-based markdown editor for portfolio chapters
+editor.py — Browser-based editor for the portfolio site
 
 Usage:
     python editor.py
 
-Opens a live editor at http://localhost:5500 with:
+Opens http://localhost:5500, which shows the rendered site next to its source
+(UI in editor_ui/site.html):
+  - Click any part of the site to jump to the source behind it
+  - Follow links on the site to open other pages and posts
+  - Save re-renders the site with Quarto; Publish commits and pushes
+
+http://localhost:5500/new writes a new post, with:
   - Split-pane markdown editor + live preview
   - Drag & drop images (auto-saved to images/)
   - Publish button (writes a chapters/*.qmd file, registers it in
@@ -16,10 +22,14 @@ import os
 import sys
 import json
 import base64
+import glob
+import hashlib
+import mimetypes
 import subprocess
+import threading
 import webbrowser
-from http.server import HTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import parse_qs, unquote, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from publish import (
@@ -28,6 +38,77 @@ from publish import (
 )
 
 PORT = 5500
+
+BOOK_DIR     = os.path.join(REPO_ROOT, "_book")
+SITE_UI_FILE = os.path.join(REPO_ROOT, "editor_ui", "site.html")
+
+# Held while Quarto rewrites _book, so pages are never served half-built.
+RENDER_LOCK = threading.Lock()
+
+
+# ---------------------------------------------------------------------------
+# Site source files
+# ---------------------------------------------------------------------------
+
+def editable_files():
+    """Repo-relative paths the site editor may read and write."""
+    chapters = sorted(glob.glob(os.path.join(CHAPTERS_DIR, "*.qmd")))
+    paths = ["index.qmd"] + [f"chapters/{os.path.basename(c)}" for c in chapters]
+    paths += ["404.qmd", "_quarto.yml", "custom.scss"]
+    return [p for p in paths if os.path.isfile(os.path.join(REPO_ROOT, p))]
+
+
+def read_source(path):
+    """Return (text, hash) for an editable file."""
+    with open(os.path.join(REPO_ROOT, path), "rb") as f:
+        data = f.read()
+    return data.decode("utf-8"), hashlib.sha256(data).hexdigest()
+
+
+def site_is_stale():
+    """True if any source file is newer than the last render."""
+    built = os.path.join(BOOK_DIR, "index.html")
+    if not os.path.isfile(built):
+        return True
+    built_at = os.path.getmtime(built)
+    return any(os.path.getmtime(os.path.join(REPO_ROOT, p)) > built_at for p in editable_files())
+
+
+def render_site():
+    """Render the whole book. Returns an error message, or None on success."""
+    with RENDER_LOCK:
+        try:
+            result = subprocess.run(
+                ["quarto", "render", "--to", "html", "--no-clean"], cwd=REPO_ROOT,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                env={**os.environ, "NO_COLOR": "1"},
+            )
+        except FileNotFoundError:
+            return "Quarto is not installed or not on PATH"
+    if result.returncode != 0:
+        lines = result.stdout.strip().splitlines()
+        first = next((i for i, l in enumerate(lines) if "ERROR" in l), max(0, len(lines) - 12))
+        return "Quarto could not render the site:\n" + "\n".join(lines[first:first + 12])
+    return None
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True)
+
+
+def pending_changes():
+    """Site files that differ from the last commit."""
+    out = git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
+              "--", "chapters", "images", "index.qmd", "404.qmd", "_quarto.yml", "custom.scss")
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip())
+    return [entry[3:] for entry in out.stdout.split("\0") if entry]
+
+
+def unpushed_commits():
+    out = git("rev-list", "--count", "@{upstream}..HEAD")
+    return int(out.stdout) if out.returncode == 0 else 0
+
 
 # ---------------------------------------------------------------------------
 # HTML / CSS / JS — embedded single-page app
@@ -266,7 +347,8 @@ HTML = r"""<!DOCTYPE html>
   <svg width="20" height="20" viewBox="0 0 16 16" fill="#e6edf3">
     <path d="M14 4.5V14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2h5.5L14 4.5zM9.5 3A1.5 1.5 0 0 1 8 1.5v-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4H9.5V3z"/>
   </svg>
-  <h1>Portfolio Editor</h1>
+  <h1>New Post</h1>
+  <a href="/" style="margin-left:auto;color:#e6edf3;font-size:13px">← Back to site editor</a>
 </header>
 
 <div class="toolbar">
@@ -493,24 +575,58 @@ updatePreview();
 class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
-        path = urlparse(self.path).path
+        if not self._is_local():
+            return
+        url  = urlparse(self.path)
+        path = unquote(url.path)
         if path == '/':
+            with open(SITE_UI_FILE, 'rb') as f:
+                self._send(f.read(), 'text/html; charset=utf-8')
+        elif path == '/new':
             self._html()
         elif path == '/categories':
             self._json(get_categories())
+        elif path == '/api/state':
+            self._json({'files': editable_files(), 'stale': site_is_stale()})
+        elif path == '/api/file':
+            self._read_file(parse_qs(url.query).get('path', [''])[0])
+        elif path == '/api/changes':
+            self._changes()
+        elif path.startswith('/site/'):
+            self._site_file(path[len('/site/'):])
         elif path.startswith('/images/'):
             self._image(path[len('/images/'):])
         else:
-            self._json({'error': 'Not found'}, 404)
+            self._site_file(path[1:])  # root-relative links inside the site
 
     def do_POST(self):
+        if not self._is_local():
+            return
         path = urlparse(self.path).path
         if path == '/upload-image':
             self._upload_image()
         elif path == '/publish':
             self._publish()
+        elif path == '/api/save':
+            self._save_file()
+        elif path == '/api/render':
+            self._body()
+            error = render_site()
+            self._json({'error': error} if error else {}, 500 if error else 200)
+        elif path == '/api/publish':
+            self._publish_changes()
         else:
             self._json({'error': 'Not found'}, 404)
+
+    def _is_local(self):
+        """Refuse requests other websites make to this server through the browser."""
+        hosts = (f'localhost:{PORT}', f'127.0.0.1:{PORT}')
+        origin = self.headers.get('Origin')
+        if self.headers.get('Host') in hosts and (
+                origin is None or origin in [f'http://{h}' for h in hosts]):
+            return True
+        self._json({'error': 'Forbidden'}, 403)
+        return False
 
     # ── helpers ──────────────────────────────────────────────────────────────
 
@@ -526,13 +642,81 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _html(self):
-        body = HTML.encode()
+    def _send(self, body, mime):
         self.send_response(200)
-        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Type', mime)
         self.send_header('Content-Length', len(body))
+        self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         self.wfile.write(body)
+
+    def _html(self):
+        self._send(HTML.encode(), 'text/html; charset=utf-8')
+
+    # ── site editor ──────────────────────────────────────────────────────────
+
+    def _site_file(self, rel):
+        """Serve a file from the rendered site."""
+        if not rel or rel.endswith('/'):
+            rel += 'index.html'
+        root = os.path.realpath(BOOK_DIR)
+        full = os.path.realpath(os.path.join(root, rel))
+        with RENDER_LOCK:
+            found = full.startswith(root + os.sep) and os.path.isfile(full)
+            if found:
+                with open(full, 'rb') as f:
+                    data = f.read()
+        if not found:
+            self._json({'error': 'Not found'}, 404); return
+        self._send(data, mimetypes.guess_type(full)[0] or 'application/octet-stream')
+
+    def _read_file(self, path):
+        if path not in editable_files():
+            self._json({'error': f'Not an editable file: {path}'}, 404); return
+        text, digest = read_source(path)
+        self._json({'text': text.replace('\r\n', '\n'), 'hash': digest})
+
+    def _save_file(self):
+        body = self._body()
+        path, text = body['path'], body['text']
+        if path not in editable_files():
+            self._json({'error': f'Not an editable file: {path}'}, 404); return
+        on_disk, digest = read_source(path)
+        if digest != body['hash']:
+            self._json({'error': f'{path} was changed outside this editor, so it was not saved. '
+                                 'Copy your text, reload this page, and reapply it.'}, 409); return
+        if '\r\n' in on_disk:
+            text = text.replace('\n', '\r\n')
+        with open(os.path.join(REPO_ROOT, path), 'wb') as f:
+            f.write(text.encode('utf-8'))
+        self._json({'hash': read_source(path)[1]})
+
+    def _changes(self):
+        try:
+            files = pending_changes()
+        except RuntimeError as e:
+            self._json({'error': str(e)}, 500); return
+        branch = git('branch', '--show-current').stdout.strip()
+        self._json({'files': files, 'branch': branch, 'ahead': unpushed_commits()})
+
+    def _publish_changes(self):
+        body = self._body()
+        files = body.get('files', [])
+        message = body.get('message', '').strip() or 'Update site content'
+        if not set(files) <= set(pending_changes()):
+            self._json({'error': 'The changed files are different now. Open Publish again.'}, 409); return
+        if not files and not unpushed_commits():
+            self._json({'error': 'No files selected, nothing was published.'}, 400); return
+        if files:
+            for args in (['add', '--', *files], ['commit', '-m', message, '--', *files]):
+                result = git(*args)
+                if result.returncode != 0:
+                    self._json({'error': f'git {args[0]} failed:\n{result.stderr or result.stdout}'}, 500); return
+        result = git('push')
+        if result.returncode != 0:
+            self._json({'error': f'Committed locally, but the push failed:\n{result.stderr}'}, 500); return
+        self._json({'url': SITE_URL})
+
 
     def _image(self, filename):
         img_path = os.path.join(IMAGES_DIR, os.path.basename(filename))
@@ -615,7 +799,7 @@ class Handler(BaseHTTPRequestHandler):
 
         url = f"{SITE_URL}/chapters/{slug}.html"
         try:
-            subprocess.run(['git', 'add', 'chapters/', 'images/', QUARTO_CONFIG, INDEX_FILE], cwd=REPO_ROOT, check=True)
+            subprocess.run(['git', 'add', dest, 'images/', QUARTO_CONFIG, INDEX_FILE], cwd=REPO_ROOT, check=True)
             subprocess.run(['git', 'commit', '-m', f'Add chapter: {title}'], cwd=REPO_ROOT, check=True)
             subprocess.run(['git', 'push'], cwd=REPO_ROOT, check=True)
         except subprocess.CalledProcessError as e:
@@ -630,9 +814,9 @@ class Handler(BaseHTTPRequestHandler):
 # ---------------------------------------------------------------------------
 
 if __name__ == '__main__':
-    server = HTTPServer(('localhost', PORT), Handler)
+    server = ThreadingHTTPServer(('localhost', PORT), Handler)
     url = f'http://localhost:{PORT}'
-    print(f'Portfolio editor → {url}')
+    print(f'Site editor → {url}')
     print('Press Ctrl+C to stop.\n')
     webbrowser.open(url)
     try:
